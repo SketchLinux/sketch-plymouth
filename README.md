@@ -62,6 +62,23 @@ cannot draw.
 The passphrase field shows at most as many marks as fit in it. After that,
 the row stays full.
 
+## Boot menu
+
+`packages.<system>.grub-theme` is the boot menu of an image in the same
+drawing: a GRUB theme for UEFI and, as `splash.png` in it, the background of
+the syslinux menu for BIOS. `grub/render.py` draws its pieces with resvg,
+converts the fonts with `grub-mkfont` and writes `theme.txt`, which places
+them in pixels and in percents of the screen. The title block shows the
+`version` and `machine` arguments of the package.
+
+```nix
+isoImage.grubTheme = theme;
+isoImage.splashImage = "${theme}/splash.png";
+```
+
+If GRUB cannot load the theme, it shows its own text menu, so the image
+still boots.
+
 ## Tests
 
 The VM tests need KVM:

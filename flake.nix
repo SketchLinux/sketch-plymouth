@@ -15,6 +15,8 @@
     {
       packages = forAllSystems (pkgs: {
         default = pkgs.callPackage ./nix/package.nix { };
+        # The boot menu of an image, in the same drawing.
+        grub-theme = pkgs.callPackage ./grub/package.nix { };
       });
 
       nixosModules.default = ./nix/module.nix;
