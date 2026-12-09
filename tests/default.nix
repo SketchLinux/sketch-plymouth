@@ -27,6 +27,9 @@ let
       networking.hostName = "sketch";
       sketch.plymouth = { inherit label hint; };
       boot.initrd.kernelModules = [ "bochs" ];
+      # The test machines also have a serial console, on which Plymouth would
+      # show the boot messages in place of the theme.
+      boot.kernelParams = [ "plymouth.ignore-serial-consoles" ];
       virtualisation.memorySize = 1024;
 
       # Keep the boot screen up until the test has taken its pictures, and
