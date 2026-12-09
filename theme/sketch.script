@@ -20,14 +20,21 @@ Window.SetBackgroundBottomColor(0.020, 0.031, 0.047);
 ink_r = 0.624; ink_g = 0.902; ink_b = 1.0;
 dim_r = 0.369; dim_g = 0.561; dim_b = 0.639;
 
-screen_w = Window.GetWidth();
-screen_h = Window.GetHeight();
-if (!(screen_w > 0)) screen_w = 0;
-if (!(screen_h > 0)) screen_h = 0;
-screen_w = Math.Int(screen_w);
-screen_h = Math.Int(screen_h);
-centre_x = Math.Int(screen_w / 2);
-centre_y = Math.Int(screen_h / 2);
+# The screen can change while the boot screen shows: the firmware's
+# framebuffer comes first, and the GPU driver replaces it with the real
+# displays a few seconds later, often at another size. The size is measured
+# again on every frame, and the sheet is laid out again when it changes.
+fun measure() {
+  local.w = Window.GetWidth();
+  local.h = Window.GetHeight();
+  if (!(local.w > 0)) local.w = 0;
+  if (!(local.h > 0)) local.h = 0;
+  global.screen_w = Math.Int(local.w);
+  global.screen_h = Math.Int(local.h);
+  global.centre_x = Math.Int(global.screen_w / 2);
+  global.centre_y = Math.Int(global.screen_h / 2);
+}
+measure();
 
 mode = Plymouth.GetMode();
 status_name = "boot";
@@ -67,28 +74,35 @@ images = [];
 unit = 0;
 themed = 0;
 
-# Try the largest scale that fits first, then the smaller ones.
-fit_ratio = Math.Min(screen_w / 640, screen_h / 400);
-for (si = 0; si < scale_count && !themed; si++) {
-  try_unit = scale_units[si];
-  if ((try_unit <= fit_ratio || si == scale_count - 1) && fits(try_unit)) {
-    try_dir = scale_dirs[si];
-    images = [];
-    complete = 1;
-    for (ri = 0; required[ri] && complete; ri++) {
-      images[required[ri]] = load_box_image(try_dir, try_unit, required[ri]);
-      if (!images[required[ri]]) complete = 0;
-    }
-    for (fi = 0; fi < hatch_frames && complete; fi++) {
-      images["mark-" + fi] = load_box_image(try_dir, try_unit, "mark-" + fi);
-      if (!images["mark-" + fi]) complete = 0;
-    }
-    if (complete) {
-      # Optional parts: the screen is complete without them.
-      images["title"] = load_box_image(try_dir, try_unit, "title");
-      images["field-hint"] = load_box_image(try_dir, try_unit, "field-hint");
-      unit = try_unit;
-      themed = 1;
+# Picks the largest scale that fits the screen and loads its images.
+fun load_scale() {
+  global.images = [];
+  global.unit = 0;
+  global.themed = 0;
+
+  # Try the largest scale that fits first, then the smaller ones.
+  local.fit_ratio = Math.Min(screen_w / 640, screen_h / 400);
+  for (local.si = 0; local.si < scale_count && !themed; local.si++) {
+    local.try_unit = scale_units[local.si];
+    if ((local.try_unit <= local.fit_ratio || local.si == scale_count - 1) && fits(local.try_unit)) {
+      local.try_dir = scale_dirs[local.si];
+      global.images = [];
+      local.complete = 1;
+      for (local.ri = 0; required[local.ri] && local.complete; local.ri++) {
+        global.images[required[local.ri]] = load_box_image(local.try_dir, local.try_unit, required[local.ri]);
+        if (!global.images[required[local.ri]]) local.complete = 0;
+      }
+      for (local.fi = 0; local.fi < hatch_frames && local.complete; local.fi++) {
+        global.images["mark-" + local.fi] = load_box_image(local.try_dir, local.try_unit, "mark-" + local.fi);
+        if (!global.images["mark-" + local.fi]) local.complete = 0;
+      }
+      if (local.complete) {
+        # Optional parts: the screen is complete without them.
+        global.images["title"] = load_box_image(local.try_dir, local.try_unit, "title");
+        global.images["field-hint"] = load_box_image(local.try_dir, local.try_unit, "field-hint");
+        global.unit = local.try_unit;
+        global.themed = 1;
+      }
     }
   }
 }
@@ -125,8 +139,11 @@ fun show(sprite, visible) {
 
 # Text drawn with the font in the initrd, when there is one. Returns NULL
 # when text cannot be drawn.
-text_size = Math.Int(Math.Clamp(screen_h / 45, 12, 48));
-text_font = "Sans " + text_size;
+fun measure_text() {
+  global.text_size = Math.Int(Math.Clamp(screen_h / 45, 12, 48));
+  global.text_font = "Sans " + global.text_size;
+}
+measure_text();
 
 fun text_image(text, r, g, b) {
   if (!text) return NULL;
@@ -156,83 +173,108 @@ fun centred_sprite(image, y, z) {
 # ---------------------------------------------------------------------------
 # The drawing sheet
 
-if (themed) {
-  margin = 20 * unit;
-  line = Math.Max(1, Math.Int(unit * 0.6 + 0.5));
+# Draws the sheet for the current screen. Every sprite is held in a global,
+# so drawing again replaces the old sprites (and frees them).
+fun draw_sheet() {
+  global.grid = [];
+  global.border = [];
+  global.title = NULL;
+  global.plane = NULL;
+  global.dimension = NULL;
+  global.status = NULL;
+  global.mark = NULL;
+  global.field_label = NULL;
+  global.field = NULL;
+  global.field_hint = NULL;
+  global.dots = [];
+  global.caret = NULL;
+  if (!themed) return;
+
+  local.margin = 20 * unit;
+  local.line = Math.Max(1, Math.Int(unit * 0.6 + 0.5));
 
   # Grid, one unit-cell every 20 units, through the screen centre.
-  step = 20 * unit;
-  grid_x0 = centre_x - Math.Int(centre_x / step) * step;
-  grid_y0 = centre_y - Math.Int(centre_y / step) * step;
-  grid = [];
-  gi = 0;
-  for (gx = grid_x0; gx < screen_w; gx += step) {
-    grid[gi] = rectangle(images["grid-pixel"], gx, 0, 1, screen_h, -20);
-    gi++;
+  local.step = 20 * unit;
+  local.x0 = centre_x - Math.Int(centre_x / local.step) * local.step;
+  local.y0 = centre_y - Math.Int(centre_y / local.step) * local.step;
+  local.gi = 0;
+  for (local.gx = local.x0; local.gx < screen_w; local.gx += local.step) {
+    global.grid[local.gi] = rectangle(images["grid-pixel"], local.gx, 0, 1, screen_h, -20);
+    local.gi++;
   }
-  for (gy = grid_y0; gy < screen_h; gy += step) {
-    grid[gi] = rectangle(images["grid-pixel"], 0, gy, screen_w, 1, -20);
-    gi++;
+  for (local.gy = local.y0; local.gy < screen_h; local.gy += local.step) {
+    global.grid[local.gi] = rectangle(images["grid-pixel"], 0, local.gy, screen_w, 1, -20);
+    local.gi++;
   }
 
   # Sheet border with zone ticks, about 100 by 90 units per zone.
-  sheet_w = screen_w - 2 * margin;
-  sheet_h = screen_h - 2 * margin;
-  border = [];
-  border[0] = rectangle(images["ink2-pixel"], margin, margin, sheet_w, line, -10);
-  border[1] = rectangle(images["ink2-pixel"], margin, screen_h - margin - line, sheet_w, line, -10);
-  border[2] = rectangle(images["ink2-pixel"], margin, margin, line, sheet_h, -10);
-  border[3] = rectangle(images["ink2-pixel"], screen_w - margin - line, margin, line, sheet_h, -10);
-  tick = 8 * unit;
-  zones_x = Math.Max(2, Math.Int(sheet_w / (100 * unit) + 0.5));
-  zones_y = Math.Max(2, Math.Int(sheet_h / (90 * unit) + 0.5));
-  bi = 4;
-  for (zi = 1; zi < zones_x; zi++) {
-    zx = margin + Math.Int(sheet_w * zi / zones_x);
-    border[bi] = rectangle(images["ink2-pixel"], zx, margin, line, tick, -10);
-    border[bi + 1] = rectangle(images["ink2-pixel"], zx, screen_h - margin - tick, line, tick, -10);
-    bi += 2;
+  local.sheet_w = screen_w - 2 * local.margin;
+  local.sheet_h = screen_h - 2 * local.margin;
+  local.ink = images["ink2-pixel"];
+  global.border[0] = rectangle(local.ink, local.margin, local.margin, local.sheet_w, local.line, -10);
+  global.border[1] = rectangle(local.ink, local.margin, screen_h - local.margin - local.line, local.sheet_w, local.line, -10);
+  global.border[2] = rectangle(local.ink, local.margin, local.margin, local.line, local.sheet_h, -10);
+  global.border[3] = rectangle(local.ink, screen_w - local.margin - local.line, local.margin, local.line, local.sheet_h, -10);
+  local.tick_len = 8 * unit;
+  local.zones_x = Math.Max(2, Math.Int(local.sheet_w / (100 * unit) + 0.5));
+  local.zones_y = Math.Max(2, Math.Int(local.sheet_h / (90 * unit) + 0.5));
+  local.bi = 4;
+  for (local.zi = 1; local.zi < local.zones_x; local.zi++) {
+    local.zx = local.margin + Math.Int(local.sheet_w * local.zi / local.zones_x);
+    global.border[local.bi] = rectangle(local.ink, local.zx, local.margin, local.line, local.tick_len, -10);
+    global.border[local.bi + 1] = rectangle(local.ink, local.zx, screen_h - local.margin - local.tick_len, local.line, local.tick_len, -10);
+    local.bi += 2;
   }
-  for (zi = 1; zi < zones_y; zi++) {
-    zy = margin + Math.Int(sheet_h * zi / zones_y);
-    border[bi] = rectangle(images["ink2-pixel"], margin, zy, tick, line, -10);
-    border[bi + 1] = rectangle(images["ink2-pixel"], screen_w - margin - tick, zy, tick, line, -10);
-    bi += 2;
+  for (local.zi = 1; local.zi < local.zones_y; local.zi++) {
+    local.zy = local.margin + Math.Int(local.sheet_h * local.zi / local.zones_y);
+    global.border[local.bi] = rectangle(local.ink, local.margin, local.zy, local.tick_len, local.line, -10);
+    global.border[local.bi + 1] = rectangle(local.ink, screen_w - local.margin - local.tick_len, local.zy, local.tick_len, local.line, -10);
+    local.bi += 2;
   }
 
   # Title block, bottom right, when there is room under the drawing.
-  title_box = layout["title"];
-  if (images["title"] && screen_h >= 380 * unit && screen_w >= 2 * (title_box[2] + 30) * unit) {
-    title = Sprite(images["title"]);
-    title.SetX(screen_w + title_box[0] * unit);
-    title.SetY(screen_h + title_box[1] * unit);
-    title.SetZ(0);
+  local.title_box = layout["title"];
+  if (images["title"] && screen_h >= 380 * unit && screen_w >= 2 * (local.title_box[2] + 30) * unit) {
+    global.title = Sprite(images["title"]);
+    global.title.SetX(screen_w + local.title_box[0] * unit);
+    global.title.SetY(screen_h + local.title_box[1] * unit);
+    global.title.SetZ(0);
   }
 
   # The plane, turned round when the system goes down.
-  if (going_down) plane = place("plane-back", images["plane-back"], 10);
-  else plane = place("plane", images["plane"], 10);
-  plane_y = centre_y + layout["plane"][1] * unit;
+  if (going_down) global.plane = place("plane-back", images["plane-back"], 10);
+  else global.plane = place("plane", images["plane"], 10);
+  global.plane_y = centre_y + layout["plane"][1] * unit;
 
   # The mark that shuttles along the dimension line.
-  dimension = place("dimension", images["dimension"], 5);
-  status = place("status-" + status_name, images["status-" + status_name], 5);
-  mark = place("mark-0", images["mark-0"], 6);
-  mark_x = centre_x + layout["mark-0"][0] * unit;
-  mark_frame = 0;
+  global.dimension = place("dimension", images["dimension"], 5);
+  global.status = place("status-" + status_name, images["status-" + status_name], 5);
+  global.mark_frame = 0;
+  global.mark = place("mark-0", images["mark-0"], 6);
+  global.mark_x = centre_x + layout["mark-0"][0] * unit;
 
   # Passphrase field; the dots never pass dot_room, so they stay in the box.
-  field_label = place("field-label", images["field-label"], 20);
-  field = place("field", images["field"], 20);
-  if (images["field-hint"]) field_hint = place("field-hint", images["field-hint"], 20);
-  dots = [];
-  for (di = 0; di < dot_room; di++) {
-    dots[di] = place("dot", images["dot"], 21);
-    dots[di].SetX(dots[di].GetX() + di * dot_step * unit);
+  global.field_label = place("field-label", images["field-label"], 20);
+  global.field = place("field", images["field"], 20);
+  if (images["field-hint"]) global.field_hint = place("field-hint", images["field-hint"], 20);
+  for (local.di = 0; local.di < dot_room; local.di++) {
+    global.dots[local.di] = place("dot", images["dot"], 21);
+    global.dots[local.di].SetX(global.dots[local.di].GetX() + local.di * dot_step * unit);
   }
-  caret = place("caret", images["caret"], 21);
-  caret_x = caret.GetX();
+  global.caret = place("caret", images["caret"], 21);
+  global.caret_x = global.caret.GetX();
 }
+
+# Measures the screen, picks the scale and draws everything for it.
+fun lay_out() {
+  measure();
+  measure_text();
+  load_scale();
+  draw_sheet();
+}
+
+load_scale();
+draw_sheet();
 
 # ---------------------------------------------------------------------------
 # States
@@ -290,6 +332,7 @@ fun clamp_count(count) {
 }
 
 fun display_normal() {
+  global.state = "normal";
   global.asking = 0;
   if (themed) {
     show_field(0);
@@ -300,6 +343,9 @@ fun display_normal() {
 }
 
 fun display_password(prompt, bullets) {
+  global.state = "password";
+  global.state_prompt = prompt;
+  global.state_value = bullets;
   global.asking = 1;
   local.count = clamp_count(bullets);
   if (themed) {
@@ -316,6 +362,9 @@ fun display_password(prompt, bullets) {
 
 # Questions show what is typed, so they always use text.
 fun display_question(prompt, entry) {
+  global.state = "question";
+  global.state_prompt = prompt;
+  global.state_value = entry;
   global.asking = 1;
   if (themed) {
     show_progress(0);
@@ -327,6 +376,7 @@ fun display_question(prompt, entry) {
 }
 
 fun display_message(text) {
+  global.message_text = text;
   local.image = fit_width(text_image(text, dim_r, dim_g, dim_b), screen_w / 2);
   if (!local.image) return;
   global.message = Sprite(local.image);
@@ -336,6 +386,7 @@ fun display_message(text) {
 }
 
 fun hide_message(text) {
+  global.message_text = NULL;
   global.message = NULL;
 }
 
@@ -344,8 +395,28 @@ fun hide_message(text) {
 # whole number of bobs (4.8 s) and of runs of the mark (2.4 s).
 
 tick = 0;
+state = "normal";
+state_prompt = NULL;
+state_value = NULL;
+message_text = NULL;
+
+# Lays the screen out again when its size changed (a new display, the GPU
+# driver taking over from the firmware's framebuffer), and shows again what
+# was shown.
+fun follow_screen() {
+  local.w = Window.GetWidth();
+  local.h = Window.GetHeight();
+  if (!(local.w > 0) || !(local.h > 0)) return;
+  if (Math.Int(local.w) == screen_w && Math.Int(local.h) == screen_h) return;
+  lay_out();
+  if (state == "password") display_password(state_prompt, state_value);
+  else if (state == "question") display_question(state_prompt, state_value);
+  else display_normal();
+  if (message_text) display_message(message_text);
+}
 
 fun refresh() {
+  follow_screen();
   global.tick = (tick + 1) % 2400;
   if (!themed) return;
   local.t = tick / 50;
