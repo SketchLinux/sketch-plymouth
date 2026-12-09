@@ -11,8 +11,8 @@ let
   hint = "or insert the ZFSKEY stick";
   passphrase = "supersecret";
 
-  # QEMU's standard VGA tells the guest its screen size through EDID, and
-  # the bochs driver uses that size.
+  # QEMU's standard VGA tells the guest its screen size through EDID; the
+  # width must be a multiple of 8.
   screen = width: height: {
     virtualisation.qemu.options = [
       "-vga none"
@@ -64,7 +64,11 @@ let
           p.numpy
           p.pillow
         ];
-        testScript = helpers + test.testScript;
+        testScript =
+          if lib.isFunction test.testScript then
+            lib.setFunctionArgs (args: helpers + test.testScript args) (lib.functionArgs test.testScript)
+          else
+            helpers + test.testScript;
       }
     );
 
@@ -131,6 +135,8 @@ let
               if themed:
                   wait_for_screen(machine, "passphrase-full", lambda img: dots_in_field(img, 13))
               else:
+                  # Let the keys arrive before the picture.
+                  time.sleep(2)
                   img = wait_for_screen(machine, "passphrase-full", shows_text_only)
                   text = find(img, is_ink)
                   assert text[0] > 0 and text[2] < img.width, "the text prompt is wider than the screen"
@@ -172,8 +178,9 @@ let
       1024
       768
     ]
+    # The nearest size to 1366 x 768 that the standard VGA can show.
     [
-      1366
+      1360
       768
     ]
     [
@@ -270,6 +277,7 @@ in
               if themed:
                   wait_for_screen(m, f"{size}-passphrase-full", lambda img: dots_in_field(img, 13))
               else:
+                  time.sleep(2)
                   grab(m, f"{size}-passphrase-full")
               m.send_chars("\n")
               m.wait_until_succeeds("grep -x xxxxxxxxxxxxxxxxxxxx /run/answer")
