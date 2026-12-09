@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Sketch
+Description=Sketch Linux boot screen: a drawing sheet with the paper plane
+ModuleName=script
+
+[script]
+ImageDir=@themeDir@
+ScriptFile=@themeDir@/sketch.script

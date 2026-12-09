@@ -1,0 +1,379 @@
+# Sketch boot screen.
+#
+# The drawings come as PNG files at a few scales (see render.py). The script
+# picks the largest scale that fits the screen, checks that every image it
+# needs loaded with the expected size, and lays them out. If any of that
+# fails, it shows a plain text screen instead. Plymouth itself reads the
+# keyboard and answers the password request, so the prompt keeps working even
+# when nothing can be drawn.
+#
+# Variables that functions change are global and written as global.name;
+# temporaries in functions are written as local.name so that they never
+# change a global of the same name.
+
+# ---------------------------------------------------------------------------
+# Colours and screen
+
+Window.SetBackgroundTopColor(0.020, 0.031, 0.047);
+Window.SetBackgroundBottomColor(0.020, 0.031, 0.047);
+
+ink_r = 0.624; ink_g = 0.902; ink_b = 1.0;
+dim_r = 0.369; dim_g = 0.561; dim_b = 0.639;
+
+screen_w = Window.GetWidth();
+screen_h = Window.GetHeight();
+if (!(screen_w > 0)) screen_w = 0;
+if (!(screen_h > 0)) screen_h = 0;
+screen_w = Math.Int(screen_w);
+screen_h = Math.Int(screen_h);
+centre_x = Math.Int(screen_w / 2);
+centre_y = Math.Int(screen_h / 2);
+
+mode = Plymouth.GetMode();
+status_name = "boot";
+if (mode == "shutdown") status_name = "shutdown";
+if (mode == "reboot") status_name = "reboot";
+going_down = (status_name != "boot");
+
+# ---------------------------------------------------------------------------
+# Images
+
+# Loads an image and checks that it has the size the layout expects; a
+# wrong size means the file is not the one this script was made with.
+fun load_image(dir, name, expect_w, expect_h) {
+  local.image = Image(dir + "/" + name + ".png");
+  if (!local.image) return NULL;
+  if (local.image.GetWidth() != expect_w || local.image.GetHeight() != expect_h) return NULL;
+  return local.image;
+}
+
+fun load_box_image(dir, unit, name) {
+  local.box = layout[name];
+  if (!local.box) return NULL;
+  return load_image(dir, name, local.box[2] * unit, local.box[3] * unit);
+}
+
+# Smallest screen, in units, on which the drawing fits: the plane, the
+# dimension line and the passphrase field with a margin round them.
+fun fits(unit) {
+  return screen_w >= 288 * unit && screen_h >= 244 * unit;
+}
+
+required = ["grid-pixel", "ink2-pixel", "plane", "plane-back", "dimension",
+            "status-boot", "status-shutdown", "status-reboot",
+            "field", "field-label", "dot", "caret"];
+
+images = [];
+unit = 0;
+themed = 0;
+
+# Try the largest scale that fits first, then the smaller ones.
+fit_ratio = Math.Min(screen_w / 640, screen_h / 400);
+for (si = 0; si < scale_count && !themed; si++) {
+  try_unit = scale_units[si];
+  if ((try_unit <= fit_ratio || si == scale_count - 1) && fits(try_unit)) {
+    try_dir = scale_dirs[si];
+    images = [];
+    complete = 1;
+    for (ri = 0; required[ri] && complete; ri++) {
+      images[required[ri]] = load_box_image(try_dir, try_unit, required[ri]);
+      if (!images[required[ri]]) complete = 0;
+    }
+    for (fi = 0; fi < hatch_frames && complete; fi++) {
+      images["mark-" + fi] = load_box_image(try_dir, try_unit, "mark-" + fi);
+      if (!images["mark-" + fi]) complete = 0;
+    }
+    if (complete) {
+      # Optional parts: the screen is complete without them.
+      images["title"] = load_box_image(try_dir, try_unit, "title");
+      images["field-hint"] = load_box_image(try_dir, try_unit, "field-hint");
+      unit = try_unit;
+      themed = 1;
+    }
+  }
+}
+
+# ---------------------------------------------------------------------------
+# Drawing helpers
+
+# A sprite for a box in the layout, placed relative to the screen centre.
+fun place(name, image, z) {
+  local.box = layout[name];
+  local.sprite = Sprite(image);
+  local.sprite.SetX(centre_x + local.box[0] * unit);
+  local.sprite.SetY(centre_y + local.box[1] * unit);
+  local.sprite.SetZ(z);
+  return local.sprite;
+}
+
+# A filled rectangle made from a one-unit image; the size is never below one
+# pixel, so that the image library is never asked for an empty image.
+fun rectangle(image, x, y, w, h, z) {
+  local.sprite = Sprite(image.Tile(Math.Max(1, Math.Int(w)), Math.Max(1, Math.Int(h))));
+  local.sprite.SetX(Math.Int(x));
+  local.sprite.SetY(Math.Int(y));
+  local.sprite.SetZ(z);
+  return local.sprite;
+}
+
+fun show(sprite, visible) {
+  if (sprite) {
+    if (visible) sprite.SetOpacity(1);
+    else sprite.SetOpacity(0);
+  }
+}
+
+# Text drawn with the font in the initrd, when there is one. Returns NULL
+# when text cannot be drawn.
+text_size = Math.Int(Math.Clamp(screen_h / 45, 12, 48));
+text_font = "Sans " + text_size;
+
+fun text_image(text, r, g, b) {
+  if (!text) return NULL;
+  local.image = Image.Text(text, r, g, b, 1, text_font);
+  if (!local.image) return NULL;
+  if (!(local.image.GetWidth() > 0) || !(local.image.GetHeight() > 0)) return NULL;
+  return local.image;
+}
+
+# Cuts an image to at most max_w pixels wide.
+fun fit_width(image, max_w) {
+  if (!image) return NULL;
+  local.max = Math.Max(1, Math.Int(max_w));
+  if (image.GetWidth() <= local.max) return image;
+  return image.Crop(0, 0, local.max, image.GetHeight());
+}
+
+fun centred_sprite(image, y, z) {
+  if (!image) return NULL;
+  local.sprite = Sprite(image);
+  local.sprite.SetX(Math.Int(centre_x - image.GetWidth() / 2));
+  local.sprite.SetY(Math.Int(y));
+  local.sprite.SetZ(z);
+  return local.sprite;
+}
+
+# ---------------------------------------------------------------------------
+# The drawing sheet
+
+if (themed) {
+  margin = 20 * unit;
+  line = Math.Max(1, Math.Int(unit * 0.6 + 0.5));
+
+  # Grid, one unit-cell every 20 units, through the screen centre.
+  step = 20 * unit;
+  grid_x0 = centre_x - Math.Int(centre_x / step) * step;
+  grid_y0 = centre_y - Math.Int(centre_y / step) * step;
+  grid = [];
+  gi = 0;
+  for (gx = grid_x0; gx < screen_w; gx += step) {
+    grid[gi] = rectangle(images["grid-pixel"], gx, 0, 1, screen_h, -20);
+    gi++;
+  }
+  for (gy = grid_y0; gy < screen_h; gy += step) {
+    grid[gi] = rectangle(images["grid-pixel"], 0, gy, screen_w, 1, -20);
+    gi++;
+  }
+
+  # Sheet border with zone ticks, about 100 by 90 units per zone.
+  sheet_w = screen_w - 2 * margin;
+  sheet_h = screen_h - 2 * margin;
+  border = [];
+  border[0] = rectangle(images["ink2-pixel"], margin, margin, sheet_w, line, -10);
+  border[1] = rectangle(images["ink2-pixel"], margin, screen_h - margin - line, sheet_w, line, -10);
+  border[2] = rectangle(images["ink2-pixel"], margin, margin, line, sheet_h, -10);
+  border[3] = rectangle(images["ink2-pixel"], screen_w - margin - line, margin, line, sheet_h, -10);
+  tick = 8 * unit;
+  zones_x = Math.Max(2, Math.Int(sheet_w / (100 * unit) + 0.5));
+  zones_y = Math.Max(2, Math.Int(sheet_h / (90 * unit) + 0.5));
+  bi = 4;
+  for (zi = 1; zi < zones_x; zi++) {
+    zx = margin + Math.Int(sheet_w * zi / zones_x);
+    border[bi] = rectangle(images["ink2-pixel"], zx, margin, line, tick, -10);
+    border[bi + 1] = rectangle(images["ink2-pixel"], zx, screen_h - margin - tick, line, tick, -10);
+    bi += 2;
+  }
+  for (zi = 1; zi < zones_y; zi++) {
+    zy = margin + Math.Int(sheet_h * zi / zones_y);
+    border[bi] = rectangle(images["ink2-pixel"], margin, zy, tick, line, -10);
+    border[bi + 1] = rectangle(images["ink2-pixel"], screen_w - margin - tick, zy, tick, line, -10);
+    bi += 2;
+  }
+
+  # Title block, bottom right, when there is room under the drawing.
+  title_box = layout["title"];
+  if (images["title"] && screen_h >= 380 * unit && screen_w >= 2 * (title_box[2] + 30) * unit) {
+    title = Sprite(images["title"]);
+    title.SetX(screen_w + title_box[0] * unit);
+    title.SetY(screen_h + title_box[1] * unit);
+    title.SetZ(0);
+  }
+
+  # The plane, turned round when the system goes down.
+  if (going_down) plane = place("plane-back", images["plane-back"], 10);
+  else plane = place("plane", images["plane"], 10);
+  plane_y = centre_y + layout["plane"][1] * unit;
+
+  # The mark that shuttles along the dimension line.
+  dimension = place("dimension", images["dimension"], 5);
+  status = place("status-" + status_name, images["status-" + status_name], 5);
+  mark = place("mark-0", images["mark-0"], 6);
+  mark_x = centre_x + layout["mark-0"][0] * unit;
+  mark_frame = 0;
+
+  # Passphrase field; the dots never pass dot_room, so they stay in the box.
+  field_label = place("field-label", images["field-label"], 20);
+  field = place("field", images["field"], 20);
+  if (images["field-hint"]) field_hint = place("field-hint", images["field-hint"], 20);
+  dots = [];
+  for (di = 0; di < dot_room; di++) {
+    dots[di] = place("dot", images["dot"], 21);
+    dots[di].SetX(dots[di].GetX() + di * dot_step * unit);
+  }
+  caret = place("caret", images["caret"], 21);
+  caret_x = caret.GetX();
+}
+
+# ---------------------------------------------------------------------------
+# States
+
+asking = 0;
+dot_count = 0;
+plain_status = NULL;
+plain_prompt = NULL;
+plain_entry = NULL;
+message = NULL;
+
+fun show_field(visible) {
+  show(field_label, visible);
+  show(field, visible);
+  show(field_hint, visible);
+  if (!visible) {
+    for (local.i = 0; local.i < dot_room; local.i++) show(dots[local.i], 0);
+    show(caret, 0);
+  }
+}
+
+fun show_progress(visible) {
+  show(dimension, visible);
+  show(status, visible);
+  show(mark, visible);
+}
+
+# The text screen: a status word, or the prompt with one mark per typed
+# character, never more than fit on the line.
+fun plain_show(prompt, entry) {
+  global.plain_status = NULL;
+  global.plain_prompt = NULL;
+  global.plain_entry = NULL;
+  if (prompt) {
+    global.plain_prompt = centred_sprite(fit_width(text_image(prompt, ink_r, ink_g, ink_b), screen_w - 2 * text_size), centre_y - 2 * text_size, 30);
+    global.plain_entry = centred_sprite(fit_width(text_image(entry + "_", ink_r, ink_g, ink_b), screen_w - 2 * text_size), centre_y, 30);
+  } else {
+    if (going_down) local.word = "Powering off";
+    else local.word = "Starting";
+    global.plain_status = centred_sprite(text_image(local.word, dim_r, dim_g, dim_b), centre_y, 30);
+  }
+}
+
+fun bullets_text(count) {
+  local.room = Math.Max(1, Math.Int((screen_w - 4 * text_size) / text_size));
+  local.n = Math.Min(count, local.room);
+  local.s = "";
+  for (local.i = 0; local.i < local.n; local.i++) local.s += "*";
+  return local.s;
+}
+
+fun clamp_count(count) {
+  if (!(count > 0)) return 0;
+  return Math.Int(Math.Min(count, 100000));
+}
+
+fun display_normal() {
+  global.asking = 0;
+  if (themed) {
+    show_field(0);
+    show_progress(1);
+  } else plain_show(NULL, NULL);
+  global.question_prompt = NULL;
+  global.question_entry = NULL;
+}
+
+fun display_password(prompt, bullets) {
+  global.asking = 1;
+  local.count = clamp_count(bullets);
+  if (themed) {
+    show_progress(0);
+    show_field(1);
+    global.dot_count = Math.Min(local.count, dot_room);
+    for (local.i = 0; local.i < dot_room; local.i++) show(dots[local.i], local.i < dot_count);
+    caret.SetX(caret_x + dot_count * dot_step * unit);
+  } else {
+    if (!prompt) prompt = "Passphrase";
+    plain_show(prompt, bullets_text(local.count));
+  }
+}
+
+# Questions show what is typed, so they always use text.
+fun display_question(prompt, entry) {
+  global.asking = 1;
+  if (themed) {
+    show_progress(0);
+    show_field(0);
+  }
+  if (!prompt) prompt = "";
+  if (!entry) entry = "";
+  plain_show(prompt, entry);
+}
+
+fun display_message(text) {
+  local.image = fit_width(text_image(text, dim_r, dim_g, dim_b), screen_w / 2);
+  if (!local.image) return;
+  global.message = Sprite(local.image);
+  global.message.SetX(Math.Int(screen_w / 32));
+  global.message.SetY(Math.Int(screen_h - screen_h / 32 - local.image.GetHeight()));
+  global.message.SetZ(30);
+}
+
+fun hide_message(text) {
+  global.message = NULL;
+}
+
+# ---------------------------------------------------------------------------
+# Animation, at 50 frames a second. Time runs in a 48 s loop, which holds a
+# whole number of bobs (4.8 s) and of runs of the mark (2.4 s).
+
+tick = 0;
+
+fun refresh() {
+  global.tick = (tick + 1) % 2400;
+  if (!themed) return;
+  local.t = tick / 50;
+  plane.SetY(plane_y + Math.Int(Math.Sin(local.t * 2 * Math.Pi / 4.8) * bob * unit));
+  if (asking) {
+    show(caret, Math.Int(local.t * 2) % 2 == 0);
+    return;
+  }
+  local.k = (1 - Math.Cos((local.t % 2.4) / 2.4 * 2 * Math.Pi)) / 2;
+  local.travel = mark_travel * unit;
+  local.dx = Math.Int(local.travel * local.k);
+  if (going_down) local.dx = local.travel - local.dx;
+  mark.SetX(mark_x + local.dx);
+  # The hatch stays still on the screen while the mark moves over it.
+  local.period = hatch_period * unit;
+  local.frame = Math.Int((local.dx % local.period) / local.period * hatch_frames);
+  local.frame = Math.Clamp(local.frame, 0, hatch_frames - 1);
+  if (local.frame != mark_frame) {
+    global.mark_frame = local.frame;
+    mark.SetImage(images["mark-" + local.frame]);
+  }
+}
+
+Plymouth.SetRefreshFunction(refresh);
+Plymouth.SetDisplayNormalFunction(display_normal);
+Plymouth.SetDisplayPasswordFunction(display_password);
+Plymouth.SetDisplayQuestionFunction(display_question);
+Plymouth.SetDisplayMessageFunction(display_message);
+Plymouth.SetHideMessageFunction(hide_message);
+
+display_normal();
