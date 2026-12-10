@@ -64,17 +64,28 @@ the row stays full.
 
 ## Boot menu
 
-`packages.<system>.grub-theme` is the boot menu of an image in the same
-drawing: a GRUB theme for UEFI and, as `splash.png` in it, the background of
-the syslinux menu for BIOS. `grub/render.py` draws its pieces with resvg,
-converts the fonts with `grub-mkfont` and writes `theme.txt`, which places
-them in pixels and in percents of the screen. The title block shows the
-`version` and `machine` arguments of the package.
+`packages.<system>.grub-theme` is the boot menu of an image: a GRUB theme
+for UEFI and, as `splash.png` in it, the background of the syslinux menu for
+BIOS. It is a sheet of grid paper with the paper plane, the countdown and a
+table of the entries at its centre, in the light colours of the installer and
+the website. The countdown is the dimension line of the boot screen with a
+hatched mark that shortens as the seconds run out.
+
+`grub/render.py` draws the pieces with resvg, converts the fonts with
+`grub-mkfont` and writes `theme.txt`, which places them in pixels and in
+percents of the screen. GRUB draws its fonts without smoothing, so all fixed
+text is drawn into the images; GRUB's fonts draw only the entry titles and
+the seconds. The head of the table shows the `version` and `machine`
+arguments of the package.
 
 ```nix
 isoImage.grubTheme = theme;
 isoImage.splashImage = "${theme}/splash.png";
+isoImage.syslinuxTheme = theme.syslinuxTheme;
 ```
+
+`syslinuxTheme` (from `grub/syslinux.cfg`) sets the layout and colours of
+the syslinux menu to match the splash.
 
 If GRUB cannot load the theme, it shows its own text menu, so the image
 still boots.

@@ -46,6 +46,7 @@
         }
         // {
           package = self.packages.x86_64-linux.default;
+          grub-theme = self.packages.x86_64-linux.grub-theme;
           eval-aarch64 = pkgs.writeText "eval-aarch64" (
             builtins.unsafeDiscardStringContext aarch64.config.system.build.toplevel.drvPath
           );
